@@ -68,7 +68,7 @@ Las cifras salen en la pestaña **Console** y los mapas en el panel de capas (**
 | Vegetación analizada | 6 | 23.279 ha |
 | Vegetación cubierta de ceniza (Otsu) | 6 | 4.078 ha (17,5 %) |
 | Lo mismo con media + 2σ | 6 | 1.008 ha |
-| Hectáreas afectadas por cobertura (gráfico) | 6 | árboles ≈ 2.300 ha · pasto ≈ 1.750 ha |
+| Hectáreas afectadas por cobertura (gráfico) | 6 | árboles 2.345 ha · pasto 1.733 ha · matorral 0,4 ha |
 | Validación con 60 puntos fotointerpretados | V | matriz [[30, 0], [13, 17]] · exactitud global 78,3 % · kappa 0,57 |
 
 ## Puntos de validación
