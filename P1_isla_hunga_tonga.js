@@ -403,9 +403,9 @@ var huso = ee.Number(c.get(0)).add(180).divide(6).floor().add(1); // aplica fór
 var base = ee.Number(ee.Algorithms.If(ee.Number(c.get(1)).gte(0), 32600, 32700)); // mira la latitud, si es positiva (norte) usar 32600, si es negativo(sur) entonces 32700
 print('Proyección UTM de la zona:', ee.String('EPSG:').cat(base.add(huso).format('%d')));
 
-
+// basicamente es corresponder los píxeles sobre una cuadrícula en metros teniendo en cuenta la UTM zona y longitud y la escala, en este caso ESCALA=20 (cada píxel es 20x20m)
 var CRS         = 'EPSG:32701'; // WGS84 (FORMA DE LA TIERRA LA DEL GPS) / UTM 1S (SITUADO EN UTM ZONA 1 SUR) LO APLANA
-var UMBRAL_BIB  = 0;          // MNDWI > 0 es agua, < 0 es tierra (Xu, 2006; mismo umbral que en S2_2)
+var UMBRAL_BIB  = 0;          // MNDWI > 0 es agua, < 0 es tierra (Xu, 2006)
 var USAR_OTSU   = true;       // resultado final con Otsu (si false = umbral 0, usamos umbral 0 teórico, si true, el umbral nuestro calculado a partir de los datos)
 var MIN_PIXELES = 25;         // 25 píxeles de 20 m = 1 ha, para evitar manchas pequeñas de ruido se cuente como tierra
 var CS_MIN      = 0.60;       // Cloud Score+: píxel válido si cs_cdf >= 0.60, solo se queda con los píxeles con nota 0.6 o más
@@ -419,14 +419,15 @@ Map.addLayer(ee.Image().paint(aoi, 0, 2), {palette: ['yellow']}, '0. AOI');
 // carga la colección de imágenes Sentinel-2 L1C, EL DE L2A es (S2_SR_HARMONIZED, descartamos porque no tiene toda la cobertura de Hunga Tonga, SR (Surface Reflectance)
 // harmonized porque ESA cambió la forma de procesar imágenes desde 25 enero del 2022 y por ende sale despalazados los valores de las bandas, corrige ese salto.
 var S2 = ee.ImageCollection('COPERNICUS/S2_HARMONIZED');
+// guarda las notas de CLOUD SCORE + de cada píxel de las tomas
 var CS = ee.ImageCollection('GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED');
 
 
 // le pasamos las fechas y de aquí nos proporcionas las imágenes
 function coleccion(fechas) {
   return S2.filterBounds(aoi).filterDate(fechas[0], fechas[1]) // solo imágenes limitados a nuestro AOI, entre las fechas PRE y POST
-    .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 60))   // descarta escenas muy nubosas más del 60% lo descartamos
-    .linkCollection(CS, ['cs_cdf']); // cada imagen que cumplan los filtros mira su nota de cloud score +
+    .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 60))   // descarta escenas muy nubosas más del 60% lo descartamos, este porcentaje lo proporciona ESA en el procesado
+    .linkCollection(CS, ['cs_cdf']); // cada imagen que cumplan los filtros le pone su nota de cloud score +
 }
 
 // limpia cada imagen
@@ -445,9 +446,11 @@ print('1. Nº de imágenes PRE:', colPre.size());
 print('1. Nº de imágenes POST:', colPost.size());
 
 
+// la nubosidad media de la colección de imágenes de PRE usando el valor de procesado de ESA del porcentaje de nubes
 print('1. Nubosidad media PRE (%):',
-  colPre.aggregate_mean('CLOUDY_PIXEL_PERCENTAGE'));
+  colPre.aggregate_mean('CLOUDY_PIXEL_PERCENTAGE')); 
   
+// lo mismo para la colección de imágenes POST
 print('1. Nubosidad media POST (%):',
   colPost.aggregate_mean('CLOUDY_PIXEL_PERCENTAGE'));
 
@@ -473,7 +476,7 @@ var ndwiPost = post.normalizedDifference(['B3', 'B8']).rename('ndwi');
 var mndwiPre = pre.normalizedDifference(['B3', 'B11']).rename('mndwi');
 var mndwiPost = post.normalizedDifference(['B3', 'B11']).rename('mndwi'); // fórmula MNDWI = (verde - SWIR1) / (verde + SWIR1)
 
-
+// la paleta de colores para coloear MNDWI y NDWI
 var visIdx = {min: -0.6, max: 0.6, palette: ['8c510a', 'f6e8c3', 'c7eae5', '01665e']}; // marrón (-0.6 tierra) --> beige --> azul claro --> y verde azulado oscuro (0.6 agua)
 Map.addLayer(mndwiPre,  visIdx, '2a. MNDWI PRE', false);
 Map.addLayer(mndwiPost, visIdx, '2b. MNDWI POST', false);
@@ -484,7 +487,16 @@ Map.addLayer(ndwiPost,  visIdx, '2d. NDWI POST (comparación visual)', false);
 
 ////////////////////////// UMBRAL TEÓRICO 0 EN COMPARACIÓN DE OTSU ///////////////////////
 
-// recibe el histograma
+// cálculo del umbral otsu a apartir del histograma
+// funcionamiento de otsu: 
+// 1. recibe el histograma
+// 2. divide el histograma en dos grupos
+// 3. calcular la media de cada grupo (el izquierdo y el derecho) mediaA y mediaB
+// 4. calcular la nota del corte: (mirar la distancia de cada media de la media general)
+// aCount (cantidad de píxeles en el grupo A) * (mediaA - media)^2 + bCount (cantidad de píxeles en el grupo B) *
+// (mediaB - media)^2
+// en nuestro caso, la nota de corte es bss, y cogemos la nota más alta
+
 function otsu(histograma) {
   histograma = ee.Dictionary(histograma);
   var counts = ee.Array(histograma.get('histogram')); // cuántos píxeles hay en cada barra del histograma
@@ -509,6 +521,15 @@ function otsu(histograma) {
 }
 
 
+
+
+
+// ZONA DE ANÁLISIS A MEDIDA DE LA ISLA A PARTIR DE LA IMAGEN
+// MOTIVO: AOI cuadrada que hemos puesto engloba mucha masa de agua, además de que las cenizas reflejan valores similares en el histograma, por lo que 
+// afecta a la correcta medición de otsu
+// Se podría hacer un AOI m´ás precisa a mano, pero lo vamos a hacer con cálculos
+
+
 // ndwiPre.lt(UMBRAL_BIB) --> si ndwi del PRE es menor que el umbral 0 teorico(UMBRAL_BIB) entonces da 1, y 0 si es umbral es mayor igual. 
 //unmask(0) los pixeles enmascarados por la nube se consideran 0 = resto (no roca/tierra)
 // reproject --> para aplanar la Tierra redonda sobre un plano, para que todo los píxeles midan lo mismo (escala)
@@ -531,7 +552,7 @@ var geomOtsu = envolvente.buffer(200, 1); // envolvemos 200 m alrededor de la go
 var geomIsla = envolvente.buffer(500, 1); // aqui envolvemos 500 metros porque el mar no pasa el umbral sirve para el proposito de buscar tierra, ya que el umbral real podria ser algo mas alto
 // tipo 0.185 y esto lo habiamos hecho pensando umbral 0 teorico, la idea es que no descartemos y calcule mal la superficie de tierra. 
 
-// cualquier píxel que sospeche de que es tierra pero más de 500 metros de la isa se descarta, porque más de 500 metros solo hay mar y eso pueden ser manchas o reflejos
+// cualquier píxel que sospeche de que es tierra pero más de 500 metros de la isla se descarta, porque más de 500 metros solo hay mar y eso pueden ser manchas o reflejos
 //que deriven en falsos positivos
 var zonaIsla = ee.Image(1).clip(geomIsla).unmask(0).reproject({crs: CRS, scale: ESCALA});
 
@@ -539,14 +560,21 @@ var zonaIsla = ee.Image(1).clip(geomIsla).unmask(0).reproject({crs: CRS, scale: 
 Map.addLayer(ee.Image().paint(geomIsla, 0, 2), {palette: ['ffff00']},
   '3c. Zona de análisis (envolvente de la isla PRE + 500 m)', false);
 
+// cálculo del histograma, recorta la región, como mucho 128 barras y anchura mínima de 0.01
+// solo para mndwi (get('mndwi'))
 function histogramaDe(img) {
   return img.clip(geomOtsu).reduceRegion({
     reducer: ee.Reducer.histogram({maxBuckets: 128, minBucketWidth: 0.01}),
-    geometry: geomOtsu, scale: ESCALA, maxPixels: 1e9
+    geometry: geomOtsu, scale: ESCALA, maxPixels: 1e9 // escala de 20, y mira como límite mil millones de píxeles
   }).get('mndwi');
 }
+
+// los histogramas PRE Y POST de la banda mndwi
 var histPre  = histogramaDe(mndwiPre);
 var histPost = histogramaDe(mndwiPost);
+
+
+
 // PRE: el histograma tiene tres grupos (roca y vegetación < 0, ceniza gris del
 // cono de 2015 ≈ 0,1 y agua > 0,2).
 //  - Umbral 0 (bibliografía): solo cuenta la roca; el cono de ceniza queda como agua.
@@ -554,14 +582,19 @@ var histPost = histogramaDe(mndwiPost);
 // POST: ya no queda ceniza emergida; Otsu separa los restos de tierra del agua.
 // umbral a usar: el de Otsu si USAR_OTSU es true; si no, el teórico 0
 
-var otsuPre  = ee.Number(otsu(histPre));    // umbral PRE usado
-var otsuPost = ee.Number(otsu(histPost));   // umbral POST usado
+var otsuPre  = ee.Number(otsu(histPre));    // umbral otsu PRE calculado
+var otsuPost = ee.Number(otsu(histPost));   // umbral otsu POST calculado
+
+// para poder elegir entre usar el umbral de otsu o el umbral teórico 0, poner USAR_OTSU = true para usar el umbral de otsu 
+// poner USAR_OTSU = false para usar el umbral 0 teórico
 var umbralPre  = USAR_OTSU ? otsuPre  : ee.Number(UMBRAL_BIB);
 var umbralPost = USAR_OTSU ? otsuPost : ee.Number(UMBRAL_BIB);
-print('3. MNDWI PRE · Umbral de Otsu (USADO):', otsuPre);
-print('3. MNDWI POST · Umbral de Otsu (USADO):', otsuPost);
+print('3. MNDWI PRE (Umbral de Otsu):', otsuPre);
+print('3. MNDWI POST (Umbral de Otsu):', otsuPost);
 print('3. Umbral de la bibliografía:', UMBRAL_BIB);
 
+
+// enseñamos los histogramas a partir de las imágenes mndwi
 print(ui.Chart.image.histogram({image: mndwiPre, region: geomOtsu,
     scale: ESCALA, maxBuckets: 128})
   .setOptions({title: '3a. Histograma MNDWI PRE (isla + 200 m, Sentinel-2 L1C, jul–dic 2021)',
@@ -577,8 +610,10 @@ print(ui.Chart.image.histogram({image: mndwiPost, region: geomOtsu,
 
 // ===== 4. MÁSCARA DE TIERRA Y LIMPIEZA =======================================
 
+// esta sección es para comparar píxel a píxel el antes y el después y pinta en el mapa los cambios
 
 // esta función decide qué píxeles son tierra y limpia los que son menos de 1 ha (25 píxeles)
+// si el indice es menor que el umbral es tierra, los sin datos no se cuenta como tierra, mira la zonaIsla (500 m envolvente)
 function tierraLimpia(indice, umbral) {
   var t = indice.lt(umbral).unmask(0).and(zonaIsla)
     .reproject({crs: CRS, scale: ESCALA});
@@ -587,7 +622,7 @@ function tierraLimpia(indice, umbral) {
     .reproject({crs: CRS, scale: ESCALA}).rename('tierra').clip(aoi);
 }
 
-// dicen qué píxeles son tierra tras pasar el filtro de 1ha
+// dicen qué píxeles son tierra tras pasar el filtro de 1ha (1 = tierra, 0 = agua)
 var tierraPre  = tierraLimpia(mndwiPre,  umbralPre);
 var tierraPost = tierraLimpia(mndwiPost, umbralPost);
 
@@ -600,25 +635,38 @@ var cambio = ee.Image(0)
   .rename('cambio').toByte().clip(aoi);
 var afectado = cambio.eq(1).rename('afectado');   // tierra desaparecida
 
+// dibujamos de color marrón lo que consdiera tierra
 Map.addLayer(tierraPre.selfMask(),  {palette: ['8c510a']}, '4a. Tierra PRE', false);
 Map.addLayer(tierraPost.selfMask(), {palette: ['8c510a']}, '4b. Tierra POST', false);
+// y aquí los cambios registrados
 Map.addLayer(cambio.selfMask(), {min: 1, max: 3, palette: ['d73027', '1a9850', 'bdbdbd']},
   '4c. Cambio: rojo perdida, verde nueva, gris estable');
 
-///////// 5. SUPERFICIE (km²) Y ERROR DE ±1 PÍXEL  //////////////////////
-var KM2 = ee.Image.pixelArea().divide(1e6); // cada pixel contiene su ´área en m2 --> como trabajamos en p´xeles de 20m entonces 400m2í y lo pasamos a km2
 
-// funci´ón para calcular el ´área, se pasa una imagen en el caso de tierraPre, solo dejas p´íxeles donde hay un 1 (tierra) y el resto lo oculta, 
-// luego procede a sumar todos los p´íxeles dentro del AOI, a 20 m y en UTM
+
+
+///////// 5. SUPERFICIE (km²) Y ERROR DE ±1 PÍXEL  //////////////////////
+// conversión a km2
+var KM2 = ee.Image.pixelArea().divide(1e6); // cada pixel contiene su área en m2 --> como trabajamos en píxeles de 20m entonces 400m2 y lo pasamos a km2
+
+// función para calcular el área, se pasa una imagen en el caso de tierraPre, solo dejas píxeles donde hay un 1 (tierra) y el resto lo oculta, 
+// luego procede a sumar todos los píxeles dentro del AOI, a 20 m y en UTM
+// basicamente coge el mapa de tierra que habíamos creado antes, y suma todos los píxeles
 function km2(mascara01) {
   return ee.Number(KM2.updateMask(mascara01).reduceRegion({
     reducer: ee.Reducer.sum(), geometry: aoi, scale: ESCALA, crs: CRS, maxPixels: 1e10
   }).get('area'));
 }
 
+// Con el umbral, cada píxel se clasifica entero como tierra o como agua. Pero en la costa hay píxeles mezclados, 
+// con parte de tierra y parte de agua, por lo que la decisión de que es tierra o agua es dudosa. Para ello, 
+// hemos calculado la superifice tres veces: usando solo el umbral, usando el m´ínimo focal que mira los 8 vecinos del píxel y se queda con el valor más bajo 
+// el m´áximo focal que coge el mayor.
+
+// el resultado: km2 = 2.24  km2_max = 2.59 km2_min = 1.899
 
 // Error: añadir o quitar un píxel en todo el contorno (dilatación / erosión de 1 píxel)
-// Por ejemplo: un p´íxel puede ser mitad tierra y mitad agua, o 60% tierra y 40% agua, entocnes no sabe considerar si todo tierra o todo agua, 
+// Por ejemplo: un píxel puede ser mitad tierra y mitad agua, o 60% tierra y 40% agua, entocnes no sabe considerar si todo tierra o todo agua, 
 function conError(tierra) {
   var mas   = tierra.focalMax({radius: 1, kernelType: 'square', units: 'pixels'})
                 .reproject({crs: CRS, scale: ESCALA});
@@ -628,14 +676,23 @@ function conError(tierra) {
     km2: km2(tierra), km2_min: km2(menos), km2_max: km2(mas)
   });
 }
+
 var supPre  = conError(tierraPre);
 var supPost = conError(tierraPost);
 print('5. Superficie emergida PRE (km², mín, máx):', supPre);
 print('5. Superficie emergida POST (km², mín, máx):', supPost);
 
+
+
+
+// correspondiente a lo perdido
 var perdidaKm2 = km2(cambio.eq(1));
+// correspondiente a lo nuevo
 var nuevaKm2   = km2(cambio.eq(2));
+// correspondiente a lo que se conserva mirando los cambios
 var estableKm2 = km2(cambio.eq(3));
+
+// fórmula de porcentaje de superficie perdida: (antes - después) / antes * 100
 var pctPerdido = ee.Number(supPre.get('km2')).subtract(supPost.get('km2'))
   .divide(supPre.get('km2')).multiply(100);
 print('5. Tierra desaparecida (km²):', perdidaKm2);
@@ -643,6 +700,7 @@ print('5. Tierra nueva (km²):', nuevaKm2);
 print('5. Tierra estable (km²):', estableKm2);
 print('5. Pérdida neta de superficie emergida (%):', pctPerdido);
 
+// tabla para visualizar la tierra desaparecida, nueva y estable
 var tabla = ee.FeatureCollection([
   ee.Feature(null, {clase: 'Tierra desaparecida', km2: perdidaKm2}),
   ee.Feature(null, {clase: 'Tierra nueva',        km2: nuevaKm2}),
@@ -653,21 +711,36 @@ print(ui.Chart.feature.byFeature({features: tabla, xProperty: 'clase', yProperti
   .setOptions({title: '5. Cambio de superficie emergida (Sentinel-2 L1C, 2021 vs 2022)',
                legend: {position: 'none'}, vAxis: {title: 'km²'}, colors: ['d73027']}));
 
+
+
 // ===== 6. COMPARACIÓN DE UMBRALES ============================================
+
+// Aqu´í hacemos una comparación de la superficie obtenida usando el umbral 0 y usando el otsu
 var tierraPreBib  = tierraLimpia(mndwiPre,  UMBRAL_BIB);
 var tierraPostBib = tierraLimpia(mndwiPost, UMBRAL_BIB);
 var tierraPreOtsu  = tierraLimpia(mndwiPre,  otsuPre);
 var tierraPostOtsu = tierraLimpia(mndwiPost, otsuPost);
 print('6. Superficie PRE  umbral 0 / Otsu (km²):', km2(tierraPreBib),  km2(tierraPreOtsu));
 print('6. Superficie POST umbral 0 / Otsu (km²):', km2(tierraPostBib), km2(tierraPostOtsu));
-// Mapa de acuerdo: 1 solo bibliografía, 2 solo Otsu, 3 ambos (POST)
+
+
+// Mapa de acuerdo: 1 solo bibliografía, 2 solo Otsu, 3 ambos (POST), podemos ver la superficie de tierra 
+// calculada por umbral 0 en rojo, otsu en azul y se coincide ambas en verde
 var acuerdo = tierraPostBib.add(tierraPostOtsu.multiply(2)).selfMask();
 Map.addLayer(acuerdo, {min: 1, max: 3, palette: ['e41a1c', '377eb8', '4daf4a']},
   '6. POST: rojo solo umbral 0, azul solo Otsu, verde ambos', false);
 
+
+
 // ===== 7. APOYO RADAR: SENTINEL-1 JUSTO DESPUÉS (visual) =====================
+
 // En las semanas siguientes a la explosión las imágenes ópticas tienen ceniza
-// y nubes; el radar permite ver qué quedaba emergido el 17–31 ene 2022.
+// y nubes; el radar permite ver qué quedaba emergido el 17–31 ene 2022. 
+
+// sentinel-1 es activo, que emite su señal microondas y mide lo que vuelve, emite banda C y guarda banda VV
+// sentinel-2 es pasivo, solo recoge la luz refljada por el Sol. 
+
+// por eso usamos sentinel-1 para ver a través de la nube de cenizas
 var s1 = ee.ImageCollection('COPERNICUS/S1_GRD')
   .filterBounds(aoi).filterDate('2022-01-16', '2022-01-31')
   .filter(ee.Filter.eq('instrumentMode', 'IW'))
@@ -677,7 +750,12 @@ print('7. Nº de escenas Sentinel-1 (16–31 ene 2022):', s1.size());
 Map.addLayer(s1.median().focalMedian(30, 'circle', 'meters').clip(aoi),
   {min: -25, max: 0}, '7. Sentinel-1 VV (dB) 16–31 ene 2022', false);
 
+
 // ===== 8. EXPORTACIÓN ========================================================
+
+// isla_superficies --> tabla excel con los km2 de antes y después, porcentaje perdido y los umbrales
+// isla_cambio --> el mapa de cambio
+
 var resumen = ee.FeatureCollection([ee.Feature(null, {
   km2_pre: supPre.get('km2'), km2_pre_min: supPre.get('km2_min'), km2_pre_max: supPre.get('km2_max'),
   km2_post: supPost.get('km2'), km2_post_min: supPost.get('km2_min'), km2_post_max: supPost.get('km2_max'),
@@ -690,7 +768,7 @@ Export.image.toDrive({image: cambio, description: 'GrupoP_isla_cambio',
   region: aoi, scale: ESCALA, crs: CRS, maxPixels: 1e10});
 
 // ===== V. VALIDACIÓN CON PUNTOS FOTOINTERPRETADOS (basado en S3_3) ==========
-// Los puntos de validación (puntosAfectado y puntosNoAfectado) están en los Imports:
+// Los puntos de validación (puntosAfectado y puntosNoAfectado) están al principio de este script:
 // 30 de tierra desaparecida (clase 1) y 37 sin cambio (clase 0), fotointerpretados
 // sobre las imágenes PRE y POST en color real.
 var hayPuntos = (typeof puntosAfectado !== 'undefined') &&
@@ -702,18 +780,32 @@ if (!hayPuntos) {
     .merge(puntosNoAfectado.map(function (f) { return f.set('clase', 0); }));
   print('V. Nº de puntos por clase (1 = afectado, 0 = no afectado):',
     referencia.aggregate_histogram('clase'));
+// sacamos el número de puntos clase 1 son los afectados y clase 0 son los no afectados
 
-  var muestras = afectado.rename('pred').unmask(0).sampleRegions({
+// preguntar al mapa en cada punto
+  var muestras = afectado.rename('pred').unmask(0).sampleRegions({ // el mapa de tierra perdida, si el punto afectado acierta de que hay tierra perdida (1)
+  // entonces acierto
+  // las combinaciones son las siguientes: 
+  // clase (1 perdida)  mapa(pred) 1 perdida --> acierto
+  // clase (0 no afectado) mapa(pred) 0 sin cambio --> acierto
+  // clase (1 perdida), mapa(pred) 0 sin cambio --> error
+  // clase (0 no afectado), mapa(pred) 1 perdida --> error
     collection: referencia, properties: ['clase'], scale: ESCALA, geometries: true
   });
   var matriz = muestras.errorMatrix('clase', 'pred');
   print('V. Matriz de confusión (filas = referencia, columnas = mapa; 0 no afectado, 1 afectado):', matriz);
+  // exactitud del mapa de tierra perdida en comparación a los puntos que hemos puesto
   print('V. Exactitud global:', matriz.accuracy());
+  // correcci´ón de suerte, un mapa de tierra al azar cada punto tendría un 50% de probabilidad de coincidir, por lo tanto
+  // con 67 puntos asignados acertaría unos 33. Nuestro mapa acierta 61. Y el mapa perfecto es 67 de 67
+  // por lo tanto kappa compara nuestro mapa con el mapa al azar y dice cuánto mejor es del 0 al 1.
+  // por lo que en nuestro caso da 0.82 por lo que no es al azar nuestro mapa de terreno perdido.
   print('V. Kappa:', matriz.kappa());
-  print('V. Exactitud del productor [no afectado, afectado]:', matriz.producersAccuracy());
-  print('V. Exactitud del usuario [no afectado, afectado]:', matriz.consumersAccuracy());
+  print('V. Exactitud del productor [no afectado, afectado]:', matriz.producersAccuracy()); // de 37 puntos de no afectado el mapa acierta 33
+  print('V. Exactitud del usuario [no afectado, afectado]:', matriz.consumersAccuracy()); // de 30 puntos, el mapa acierta 28
 
   // Aciertos (verde) y errores (rojo) sobre el mapa
+  // isla validación --> lista de los 67 puntos y lo que dice de cada uno
   var aciertos = muestras.filter(ee.Filter.equals({leftField: 'clase', rightField: 'pred'}));
   var errores  = muestras.filter(ee.Filter.notEquals({leftField: 'clase', rightField: 'pred'}));
   Map.addLayer(aciertos, {color: '00ff00'}, 'V. Puntos acertados');
@@ -721,3 +813,4 @@ if (!hayPuntos) {
   Export.table.toDrive({collection: muestras, description: 'GrupoP_isla_validacion',
     fileFormat: 'CSV'});
 }
+
