@@ -1,6 +1,6 @@
 # GEE_HUNGA_TONGA_GRUPO_P
 
-**APAIT 2026 · Grupo P · Shuhang Pan y Haoyu Dai**
+**GRUPO P: Shuhang Pan y Haoyu Dai**
 
 Proyecto de Google Earth Engine sobre la erupción del volcán Hunga Tonga–Hunga Ha'apai (15 de enero de 2022).
 
