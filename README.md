@@ -36,15 +36,15 @@ Las cifras salen en la pestaña **Console** y los mapas en el panel de capas (**
 |---|---|---|
 | Composiciones PRE y POST en color real | 1 (capas 1a, 1b) | mapas |
 | Mapas de MNDWI | 2 (capas 2a, 2b) | mapas |
-| Umbrales de Otsu | 3 | PRE 0,185 · POST 0,324 |
+| Umbrales de Otsu | 3 | PRE 0,185, POST 0,324 |
 | Histogramas de MNDWI PRE y POST | 3 (gráficos 3a, 3b) | figuras |
 | Mapa de cambio (tierra desaparecida, nueva, estable) | 4 (capa 4c) | mapa |
 | Superficie emergida PRE, con error de ±1 píxel | 5 | 2,23 km² (1,90 – 2,57) |
 | Superficie emergida POST, con error de ±1 píxel | 5 | 0,15 km² (0,09 – 0,22) |
 | Tierra desaparecida y pérdida neta | 5 | 2,08 km² · 93,1 % |
-| Comparación de umbrales (0 frente a Otsu) | 6 | PRE 0,85 / 2,23 km² · POST 0,02 / 0,15 km² |
+| Comparación de umbrales (0 frente a Otsu) | 6 | PRE 0,85 / 2,23 km², POST 0,02 / 0,15 km² |
 | Apoyo visual con radar Sentinel-1 (16–31 ene 2022) | 7 | mapa |
-| Validación con 67 puntos fotointerpretados | V | matriz [[33, 4], [2, 28]] · exactitud global 91,0 % · kappa 0,82 |
+| Validación con 67 puntos fotointerpretados | V | matriz [[33, 4], [2, 28]], exactitud global 91,0 %, kappa 0,82 |
 
 ## Script 2 · `P2_tongatapu_ceniza.js` (vegetación de Tongatapu cubierta de ceniza)
 
@@ -63,13 +63,13 @@ Las cifras salen en la pestaña **Console** y los mapas en el panel de capas (**
 |---|---|---|
 | Composiciones PRE y POST (color real y falso color) | 1 | mapas |
 | Mapas de NDVI y dNDVI | 2 | mapas |
-| Umbrales e histograma de dNDVI | 4 | Otsu 0,185 · media + 2σ 0,405 |
+| Umbrales e histograma de dNDVI | 4 | Otsu 0,185 y media + 2σ 0,405 |
 | Mapa de vegetación cubierta de ceniza | 5 | mapa |
 | Vegetación analizada | 6 | 23.279 ha |
 | Vegetación cubierta de ceniza (Otsu) | 6 | 4.078 ha (17,5 %) |
 | Lo mismo con media + 2σ | 6 | 1.008 ha |
-| Hectáreas afectadas por cobertura (gráfico) | 6 | árboles 2.345 ha · pasto 1.733 ha · matorral 0,4 ha |
-| Validación con 60 puntos fotointerpretados | V | matriz [[30, 0], [13, 17]] · exactitud global 78,3 % · kappa 0,57 |
+| Hectáreas afectadas por cobertura (gráfico) | 6 | árboles 2.345 ha,  pasto 1.733 ha, matorral 0,4 ha |
+| Validación con 60 puntos fotointerpretados | V | matriz [[30, 0], [13, 17]], exactitud global 78,3 %,  kappa 0,57 |
 
 ## Puntos de validación
 
