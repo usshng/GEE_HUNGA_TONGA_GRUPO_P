@@ -306,17 +306,17 @@ var puntosNoAfectado = /* color: #7bff18 */ee.FeatureCollection(
 
 
 /*******************************************************************************
- * APAIT · Proyecto GEE · Grupo P (Shuhang Pan, Haoyu Dai)
+ * Grupo P (Shuhang Pan, Haoyu Dai)
  * PARTE 2: VEGETACIÓN DE TONGATAPU CUBIERTA DE CENIZA
  *
  * Erupción de Hunga Tonga–Hunga Ha'apai, 15 de enero de 2022.
  * Pregunta: ¿qué superficie de vegetación de Tongatapu quedó cubierta de ceniza?
  *
- * Método: Sentinel-2 L1C + Cloud Score+ → composites PRE y POST →
- *         NDVI y dNDVI (PRE − POST) → máscara de vegetación (WorldCover + NDVI)
- *         → umbral (Otsu frente a media + 2σ) → limpieza → hectáreas
- *         afectadas, total y por cobertura.
- * Basado en los scripts de clase S2_a, S2_c, S2_d y S3_1.
+ * Método: Sentinel-2 L1C + Cloud Score+
+ *         NDVI y dNDVI (PRE − POST) --> mide el verdon en cada una y dNDVI es la resta (positivo --> perdió verdor, cerca 0 sigue igual)
+ * → máscara de vegetación --> se queda solo donde había plantas
+ *         → umbral (Otsu frente a media + 2σ), a partir de qué umbral se considera afectado o no
+ *         afectadas, total y por cobertura. // quitar manchas de menos de 1 ha y suma
  ******************************************************************************/
 
 // ===== 0. ZONA DE ESTUDIO Y PARÁMETROS ======================================
@@ -344,6 +344,7 @@ function coleccion(fechas) {
     .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 80))
     .linkCollection(CS, ['cs_cdf']);
 }
+// quitar nubes 
 function mascara(img) {
   return img.updateMask(img.select('cs_cdf').gte(CS_MIN))
     .updateMask(img.select('B2').lt(2000))   // quita nubes residuales: B2 > 0,2 (la ceniza es menos brillante)
@@ -354,15 +355,18 @@ var colPre  = coleccion(PRE);
 var colPost = coleccion(POST);
 print('1. Nº de imágenes PRE:', colPre.size());
 print('1. Nº de imágenes POST:', colPost.size());
+// aquí a diferencia de hunga tonga, enseñamos la fecha de cada imagen post y su porcentaje de nube
 print('1. Fechas y nubosidad (%) de las imágenes POST:',
   colPost.aggregate_array('system:time_start').map(function (t) {
     return ee.Date(t).format('YYYY-MM-dd');
   }), colPost.aggregate_array('CLOUDY_PIXEL_PERCENTAGE'));
 
+// composite
 var pre  = colPre.map(mascara).median().clip(aoi);
 var post = colPost.map(mascara).median().clip(aoi);
 
 // Nº de observaciones válidas POST por píxel (dónde hay datos sin nubes)
+// para cada píxel cuenta de las imágenes cuáles estaba despejado (nota mínima de CS 0.5, porque había pocos fotos)
 var nPost = colPost.map(mascara).select('B4').count().rename('n').clip(aoi);
 
 var visRGB = {bands: ['B4', 'B3', 'B2'], min: 0, max: 0.3};
@@ -370,29 +374,44 @@ Map.addLayer(pre,  visRGB, '1a. PRE color real (oct 2021–14 ene 2022)', false)
 Map.addLayer(post, visRGB, '1b. POST color real (16 ene–20 feb 2022)', false);
 Map.addLayer(pre,  {bands: ['B8', 'B4', 'B3'], min: 0, max: 0.4}, '1d. PRE falso color (NIR)', false);
 Map.addLayer(post, {bands: ['B8', 'B4', 'B3'], min: 0, max: 0.4}, '1e. POST falso color (NIR)', false);
+// podemos ver las zonas sin datos, nPost sirve de contador, para cada píxel cuántas fotos están despejadas (mirar en inspector)
 Map.addLayer(nPost, {min: 0, max: 5, palette: ['d7191c', 'fdae61', 'a6d96a', '1a9641']},
   '1c. Nº de observaciones válidas POST', false);
 
 // ===== 2. ÍNDICES: NDVI Y dNDVI ==============================================
-var ndviPre  = pre.normalizedDifference(['B8', 'B4']).rename('ndvi');
+// (índice de vegetación y diferencia del indice de vegetación)
+var ndviPre  = pre.normalizedDifference(['B8', 'B4']).rename('ndvi'); // NVDI = (B8 - B4) / (B8 + B4)  donde B8 NIR y B4 rojo, planta sana refleja mucho infrarrojo y absorbe el rojo
+// si sale nvdi alto, entonces hay concentración de planta sana
 var ndviPost = post.normalizedDifference(['B8', 'B4']).rename('ndvi');
-var dndvi    = ndviPre.subtract(ndviPost).rename('dndvi');   // > 0: pérdida de verdor
+var dndvi    = ndviPre.subtract(ndviPost).rename('dndvi');   // NDVI de antes - NDVI de después 
+// cercano a 0 --> sin cambios
+// positivo --> perdió verdor
+// negativo --> ganó verdor
 
 var visNDVI = {min: 0, max: 0.9, palette: ['a50026', 'fdae61', 'ffffbf', 'a6d96a', '006837']};
 Map.addLayer(ndviPre,  visNDVI, '2a. NDVI PRE', false);
 Map.addLayer(ndviPost, visNDVI, '2b. NDVI POST', false);
 
 // ===== 3. MÁSCARAS: TIERRA Y VEGETACIÓN ======================================
-// WorldCover 2021: 10 árboles, 20 matorral, 30 pasto, 40 cultivo
+// WorldCover es un mapa mundial de ESA a 10m resolución dice qué hay en cada píxel por un código
+// WorldCover 2021: CÓDIGO: 10 árboles, 20 matorral, 30 pasto, 40 cultivo
 var wc = ee.ImageCollection('ESA/WorldCover/v200').first().select('Map').clip(aoi);
+// consideramos vegetación los códigos 10,20,30,40
 var vegWC = wc.eq(10).or(wc.eq(20)).or(wc.eq(30)).or(wc.eq(40));
 // Agua: mar y lagunas (WorldCover 80) fuera
 var vegetacion = vegWC.and(ndviPre.gt(NDVI_VEG)).and(wc.neq(80))
   .rename('veg');
 var dndviVeg = dndvi.updateMask(vegetacion);
 
+// por lo tanto un píxel es vegetación si cumple: 
+// código de WorldCover
+// NDVI PRE mayor que 0.4
+// No es agua / no es código 80 
+
 var visD = {min: -0.2, max: 0.5, palette: ['1a9850', 'ffffbf', 'fdae61', 'd73027', '7f0000']};
+// pinta de verde lo que es vegetación
 Map.addLayer(vegetacion.selfMask(), {palette: ['66bd63']}, '3a. Vegetación PRE (máscara)', false);
+// mapa de vegetación perdida, más óscuro más afectado
 Map.addLayer(dndviVeg, visD, '3b. dNDVI sobre vegetación', false);
 
 // ===== 4. UMBRAL: OTSU FRENTE A MEDIA + 2σ ===================================
@@ -417,13 +436,22 @@ function otsu(histograma) {
   });
   return means.toList().slice(1, n).get(ee.List(ee.Array(bss).argmax()).get(0));
 }
+
+// para sacar el histograma, como lo hicimos en histogramaDe
 var stats = dndviVeg.reduceRegion({
   reducer: ee.Reducer.histogram({maxBuckets: 128, minBucketWidth: 0.005})
     .combine(ee.Reducer.mean(), null, true)
     .combine(ee.Reducer.stdDev(), null, true),
   geometry: aoi, scale: ESCALA, maxPixels: 1e10, bestEffort: true
 });
+
+// umbralOtsu
 var umbralOtsu = ee.Number(otsu(stats.get('dndvi_histogram')));
+// umbralSigma para hacer comparaciones con Otsu (como el umbral 0 para agua y tierra)
+// este umbral se basa en cacular la media de verdor, 
+// luego la desviación típica (sigma) es decir, la sepación de los píxeles de esa media 
+// es para ver cortar y situar el umbral en la zona donde sobresale del histograma dNDVI
+// cuanto mayor es el valor, más ha perdido
 var umbralSigma = ee.Number(stats.get('dndvi_mean'))
   .add(ee.Number(stats.get('dndvi_stdDev')).multiply(2));
 print('4. dNDVI medio y desviación típica (vegetación):',
@@ -436,14 +464,19 @@ print(ui.Chart.image.histogram({image: dndviVeg, region: aoi, scale: 40, maxBuck
                legend: {position: 'none'}}));
 
 // ===== 5. MÁSCARA AFECTADA Y LIMPIEZA ========================================
+
+// quita las manchas (errores positivos)
 function afectadoLimpio(umbral) {
+  // 1 donde la caída de verdor supera el umbral. Lo que no es vegetación o no tiene dato es 0
   var a = dndviVeg.gt(umbral).unmask(0).reproject({crs: CRS, scale: ESCALA});
   var tam = a.selfMask().connectedPixelCount({maxSize: 256, eightConnected: true});
+  // Solo se queda con las manchas de 25 píxeles o más
   return a.updateMask(tam.gte(MIN_PIXELES)).unmask(0)
     .reproject({crs: CRS, scale: ESCALA}).rename('afectado').clip(aoi);
 }
-var afectado      = afectadoLimpio(umbralOtsu);    // resultado final
-var afectadoSigma = afectadoLimpio(umbralSigma);   // comparación
+var afectado      = afectadoLimpio(umbralOtsu);    // resultado final // mapa de unos y ceros donde 1 (vegetaci´ón cubierta de ceniza)
+// la caída de verdo supera 0.185 (umbral otsu) y la mancha mide 1ha o más
+var afectadoSigma = afectadoLimpio(umbralSigma);   // lo mismo empleando umbral sigma
 
 Map.addLayer(afectado.selfMask(), {palette: ['d73027']},
   '5a. Vegetación cubierta de ceniza (Otsu)');
@@ -451,14 +484,15 @@ Map.addLayer(afectadoSigma.selfMask(), {palette: ['7b3294']},
   '5b. Vegetación cubierta de ceniza (media + 2σ)', false);
 
 // ===== 6. SUPERFICIES (ha) ===================================================
-var HA = ee.Image.pixelArea().divide(1e4);
-function ha(mascara01) {
+// a diferencia de km2 en hunga tonga del superficie, aquí para vegetación en ha (hectáreas)
+var HA = ee.Image.pixelArea().divide(1e4); // dividir en 10000 para ha
+function ha(mascara01) { // suma todas las áreas
   return ee.Number(HA.updateMask(mascara01).reduceRegion({
     reducer: ee.Reducer.sum(), geometry: aoi, scale: ESCALA, crs: CRS, maxPixels: 1e10
   }).get('area'));
 }
-var haVeg      = ha(vegetacion);
-var haAfectado = ha(afectado);
+var haVeg      = ha(vegetacion); // ha de vegetación
+var haAfectado = ha(afectado); // ha afectados
 print('6. Vegetación analizada (ha):', haVeg);
 print('6. Vegetación cubierta de ceniza, Otsu (ha):', haAfectado);
 print('6. Vegetación cubierta de ceniza, media + 2σ (ha):', ha(afectadoSigma));
@@ -466,6 +500,7 @@ print('6. Porcentaje de la vegetación afectado (Otsu, %):',
   haAfectado.divide(haVeg).multiply(100));
 
 // Desglose por cobertura (WorldCover)
+// de la total vegetación afectada, cuánta es árboles, pasto, matorral, etc en ha
 var nombresWC = ee.Dictionary({'10': 'Árboles', '20': 'Matorral', '30': 'Pasto', '40': 'Cultivo'});
 var porClase = HA.updateMask(afectado).addBands(wc).reduceRegion({
   reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'clase'}),
@@ -483,6 +518,8 @@ print(ui.Chart.feature.byFeature({features: haPorClase, xProperty: 'clase', yPro
   .setOptions({title: '6. Vegetación cubierta de ceniza por cobertura (Sentinel-2 L1C, ene–feb 2022)',
                legend: {position: 'none'}, vAxis: {title: 'ha'}, colors: ['d73027']}));
 
+
+
 // ===== 7. EXPORTACIÓN ========================================================
 var resumen = ee.FeatureCollection([ee.Feature(null, {
   ha_vegetacion: haVeg, ha_afectada_otsu: haAfectado,
@@ -495,12 +532,13 @@ Export.table.toDrive({collection: haPorClase, description: 'GrupoP_tongatapu_por
   fileFormat: 'CSV'});
 Export.image.toDrive({image: afectado.toByte(), description: 'GrupoP_tongatapu_afectado',
   region: aoi, scale: ESCALA, crs: CRS, maxPixels: 1e10});
+  
+// GRUPOP_TONGATAPU_RESUMEN : UNA FILA CON LAS CIFRAS PRINCIPALES
+// POR_COBERTURA: LAS HA AFECTADAS DE CADA TIPO DE VEGETACIÓN
+// AFECTADO: MAPA DE CENIZA, DE 1 Y 0
 
-// ===== V. VALIDACIÓN CON PUNTOS FOTOINTERPRETADOS (basado en S3_3) ==========
-// Dibujad con las herramientas de geometría DOS capas de puntos, de tipo
-// FeatureCollection, llamadas exactamente "puntosAfectado" y "puntosNoAfectado"
-// (30–50 puntos por clase), mirando las capas PRE y POST en falso color (NIR), NO el
-// resultado. Después pulsad Run.
+// ===== V. VALIDACIÓN CON PUNTOS FOTOINTERPRETADOS  ==========
+// lo mismo que la parte 1, pero aquí para la vegetación cubierta de ceniza y se ha usado 30 + 30 puntos
 var hayPuntos = (typeof puntosAfectado !== 'undefined') &&
                 (typeof puntosNoAfectado !== 'undefined');
 if (!hayPuntos) {
